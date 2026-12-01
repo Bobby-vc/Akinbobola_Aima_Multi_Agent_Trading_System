@@ -143,3 +143,45 @@ def test_terms_get_a_plain_english_definition():
 def test_glossary_escapes_dollar_signs_for_markdown():
     text = ui.glossary_markdown()
     assert "**P/E ratio:**" in text and "\$20" in text and " $20" not in text
+
+
+def test_steps_follow_the_tools_and_tasks():
+    progress = ui.new_progress()
+    assert set(ui.step_states(progress).values()) == {"waiting"}
+
+    # Price and news are fetched in parallel; the price finishes first
+    ui.record_tool(progress, "Get Stock Price Data", started=True)
+    ui.record_tool(progress, "get_stock_news", started=True)
+    ui.record_tool(progress, "Get Stock Price Data", started=False)
+    states = ui.step_states(progress)
+    assert (states["price"], states["news"], states["filings"], states["weigh"]) == \
+        ("done", "working", "waiting", "waiting")
+
+    # All research tools are finished, so the Advisor is weighing the evidence
+    ui.record_tool(progress, "Get Stock News", started=False)
+    assert ui.step_states(progress)["weigh"] == "working"
+
+    progress["completed"] = 1
+    states = ui.step_states(progress)
+    assert states["filings"] == "done"  # the Advisor finished, even without searching filings
+    assert (states["weigh"], states["trader"], states["risk"]) == ("done", "working", "waiting")
+
+    ui.record_tool(progress, "Execute Paper Trade", started=True)
+    assert ui.step_states(progress)["risk"] == "working"
+    progress["completed"], progress["done"] = 2, True
+    assert set(ui.step_states(progress).values()) == {"done"}
+
+
+def test_a_failed_tool_call_does_not_stay_running():
+    progress = ui.new_progress()
+    ui.record_tool(progress, "Search SEC Filings", started=True)
+    ui.record_tool(progress, "Search SEC Filings", started=False)
+    ui.record_tool(progress, "Search SEC Filings", started=False)  # an extra end never goes negative
+    assert progress["running"]["search sec filings"] == 0
+    assert ui.step_states(progress)["filings"] == "done"
+
+
+def test_steps_html_explains_each_step():
+    html = ui.live_steps_html(ui.new_progress())
+    assert html.count('class="aima-step waiting"') == 6
+    assert "Searching SEC filings" in html and "own reports of its risks" in html

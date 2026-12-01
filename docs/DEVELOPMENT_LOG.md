@@ -266,6 +266,21 @@ At five tickers a day, the watchlist passes 20 runs on the fourth trading day; t
 
 ---
 
+## 20. Live steps while the agents work (December 1, 2026)
+
+**Why:** A run takes one to two minutes, and the user only saw "Working…". Showing each step as it happens also teaches the order an analyst works in.
+
+**What changed:**
+- `app.py`: while a run is in progress, the dashboard listens to CrewAI's tool events (`ToolUsageStartedEvent`, `ToolUsageFinishedEvent`, `ToolUsageErrorEvent`) and redraws as each tool starts and ends. The handlers are removed when the run ends.
+- `ui.py`: six steps under the agent cards (checking the price, reading the news, searching SEC filings, weighing the evidence, Trader decides, risk check), each waiting, working, or done, with one line on why it matters. The Advisor's tools can run in parallel, so each is tracked separately.
+- Tests: 3 new tests (136 in total), including one that sends CrewAI events through the dashboard.
+
+**Fix found in testing:** CrewAI's events are shared by every run in the process, so two runs at the same time lit up each other's steps. The dashboard now counts only events from its own crew's agents. A real run confirmed that CrewAI's tool events name the agent that sent them.
+
+**Testing note:** a test run in the browser, meant to use a threshold of 1.00, ran at the default 0.70 and bought 5 MSFT on the paper account. The order was reversed the same day (a $5.25 paper loss) and neither order is in `trading.db`.
+
+---
+
 ## How the changes were tested
 
 The checks below are now part of the test suite in `tests/` (see step 9).

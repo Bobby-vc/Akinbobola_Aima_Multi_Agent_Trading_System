@@ -45,13 +45,44 @@ def load_run_view(run) -> dict:
 
 
 def run_crew_live(inputs: dict, slot) -> tuple[Exception | None, str]:
-    """Runs the crew in a worker thread and redraws the pipeline as each task finishes."""
+    """Runs the crew in a worker thread and redraws the pipeline and its steps as the
+    agents use their tools and finish their tasks."""
+    from crewai.events import (
+        ToolUsageErrorEvent, ToolUsageFinishedEvent, ToolUsageStartedEvent, crewai_event_bus,
+    )
     from first_ai_agents.crew import FirstAiAgents
 
-    progress = {"completed": 0, "done": False, "error": None}
+    progress = ui.new_progress()
+    lock = threading.Lock()  # CrewAI calls the event handlers from its own threads
     logs = StringIO()
     crew = FirstAiAgents().crew()
-    crew.task_callback = lambda output: progress.update(completed=progress["completed"] + 1)
+    # Events are shared by every run in this process, so only this crew's agents count
+    own_agents = {str(a.id) for a in crew.agents}
+
+    def is_own(event) -> bool:
+        agent = getattr(event, "agent", None)
+        agent_id = event.agent_id or (str(agent.id) if getattr(agent, "id", None) else None)
+        return agent_id is None or agent_id in own_agents  # some CrewAI paths don't say which agent
+
+    def task_done(output):
+        with lock:
+            progress["completed"] += 1
+
+    def tool_started(source, event):
+        if is_own(event):
+            with lock:
+                ui.record_tool(progress, event.tool_name, started=True)
+
+    def tool_ended(source, event):
+        if is_own(event):
+            with lock:
+                ui.record_tool(progress, event.tool_name, started=False)
+
+    handlers = [(ToolUsageStartedEvent, tool_started), (ToolUsageFinishedEvent, tool_ended),
+                (ToolUsageErrorEvent, tool_ended)]
+    for event_type, handler in handlers:
+        crewai_event_bus.register_handler(event_type, handler)
+    crew.task_callback = task_done
 
     def work():
         try:
@@ -60,17 +91,25 @@ def run_crew_live(inputs: dict, slot) -> tuple[Exception | None, str]:
         except Exception as e:
             progress["error"] = e
         finally:
-            progress["done"] = True
+            with lock:
+                progress["done"] = True
 
     threading.Thread(target=work, daemon=True).start()
     shown = None
-    while True:
-        if progress["completed"] != shown:
-            shown = progress["completed"]
-            slot.html(ui.live_pipeline_html(shown, inputs["ticker"]))
-        if progress["done"]:
-            return progress["error"], logs.getvalue()
-        time.sleep(0.3)
+    try:
+        while True:
+            with lock:
+                completed, states, done = progress["completed"], ui.step_states(progress), progress["done"]
+                steps = ui.live_steps_html(progress)
+            if (completed, states) != shown:
+                shown = (completed, states)
+                slot.html(ui.live_pipeline_html(completed, inputs["ticker"]) + steps)
+            if done:
+                return progress["error"], logs.getvalue()
+            time.sleep(0.3)
+    finally:
+        for event_type, handler in handlers:
+            crewai_event_bus.off(event_type, handler)
 
 
 # ── Top bar — account ──────────────────────────────────────────────────────────

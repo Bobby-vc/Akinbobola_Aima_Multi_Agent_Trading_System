@@ -1,10 +1,12 @@
 """Runs the dashboard with Streamlit's test runner and a stand-in crew."""
 import time
+from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
 import pytest
 import streamlit as st
+from crewai.events import ToolUsageFinishedEvent, ToolUsageStartedEvent, crewai_event_bus
 from streamlit.testing.v1 import AppTest
 
 import first_ai_agents.crew as crew_module
@@ -22,13 +24,25 @@ FAKE_CLOSES = pd.DataFrame({
 }, index=SESSIONS)
 
 
+def emit_tool(event_type, name, **fields):
+    crewai_event_bus.emit(None, event_type(tool_name=name, tool_args={}, **fields))
+    crewai_event_bus.flush()  # handlers run on CrewAI's own threads
+
+
 class FakeCrew:
-    """Finishes two tasks, then saves a run, the way the real crew's finish hook does."""
+    """Uses a tool, finishes two tasks, then saves a run, the way the real crew's finish hook does."""
     task_callback = None
     error = None
+    agents = [type("FakeAgent", (), {"id": "advisor-1"})()]
 
     def kickoff(self, inputs):
         started = db.utc_now().isoformat()
+        now = datetime.now()
+        emit_tool(ToolUsageStartedEvent, "Get Stock News", agent_id="advisor-1")
+        # Another run's order in the same process must not light up this run's risk step
+        emit_tool(ToolUsageStartedEvent, "Execute Paper Trade", agent_id="another-runs-trader")
+        time.sleep(0.4)
+        emit_tool(ToolUsageFinishedEvent, "Get Stock News", agent_id="advisor-1", started_at=now, finished_at=now, output="")
         time.sleep(0.4)
         self.task_callback("advisor output")
         time.sleep(0.4)
@@ -44,8 +58,11 @@ class FakeCrew:
 @pytest.fixture
 def app(temp_db, monkeypatch):
     stages = []
-    real_live = ui.live_pipeline_html
-    monkeypatch.setattr(ui, "live_pipeline_html", lambda n, ticker: stages.append(n) or real_live(n, ticker))
+    real_steps = ui.live_steps_html
+    monkeypatch.setattr(ui, "live_steps_html",
+                        lambda progress: stages.append((progress["completed"], ui.step_states(progress)["news"],
+                                                      ui.step_states(progress)["risk"]))
+                        or real_steps(progress))
     monkeypatch.setattr(crew_module, "FirstAiAgents", type("FakeAgents", (), {"crew": lambda self: FakeCrew()}))
     monkeypatch.setattr(FakeCrew, "error", None)
     monkeypatch.setattr(performance, "load_daily_closes", lambda tickers, start: FAKE_CLOSES)
@@ -73,7 +90,13 @@ def test_live_run_is_saved_selected_and_shown(app):
     at = submit(at, "Should I sell AMD?", "amd")
 
     assert not at.exception
-    assert stages[:3] == [0, 1, 2]
+    # Redrawn at the start, as the news search starts and ends, then as each task finishes
+    shown = list(dict.fromkeys(stages))
+    assert shown == [(0, "waiting", "waiting"), (0, "working", "waiting"), (0, "done", "waiting"),
+                     (1, "done", "waiting"), (2, "done", "done")]
+    # The run's event handlers are removed when it ends
+    remaining = crewai_event_bus._sync_handlers.get(ToolUsageStartedEvent, frozenset())
+    assert not any(h.__name__ == "tool_started" for h in remaining)
     run = db.get_crew_runs()[0]
     assert run["ticker"] == "AMD"
     assert at.session_state["selected_run_id"] == run["id"]

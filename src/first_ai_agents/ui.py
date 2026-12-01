@@ -75,6 +75,17 @@ header[data-testid="stHeader"] { background: transparent; }
 .aima-decision .why { flex-basis: 100%; font-size: .86rem; color: var(--aima-muted); }
 .aima-decision .question { flex-basis: 100%; font-size: .74rem; color: var(--aima-muted); }
 
+.aima-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin: -4px 0 14px; }
+.aima-step { background: var(--aima-surface); border: 1px solid var(--aima-border); border-radius: 10px;
+  padding: 10px 12px; transition: opacity .3s, border-color .3s; }
+.aima-step.waiting { opacity: .5; }
+.aima-step.working { border-color: #58A6FF; }
+.aima-step .s-head { display: flex; align-items: center; gap: 7px; font-weight: 600; font-size: .8rem; color: var(--aima-text); }
+.aima-step .s-mark { width: 12px; display: inline-flex; justify-content: center; color: var(--aima-muted); }
+.aima-step.done .s-mark { color: var(--aima-buy); }
+.aima-step.working .aima-dot { background: #58A6FF; animation: aima-pulse 1.1s ease-in-out infinite; }
+.aima-step .s-why { font-size: .74rem; color: var(--aima-muted); margin-top: 4px; line-height: 1.4; }
+
 .aima-term { border-bottom: 1px dotted var(--aima-muted); cursor: help; }
 
 .aima-explain { background: var(--aima-surface); border: 1px solid var(--aima-border); border-radius: 12px;
@@ -100,6 +111,7 @@ header[data-testid="stHeader"] { background: transparent; }
   .aima-arrow { transform: rotate(90deg); }
   .aima-paper { margin-left: 0; }
   .aima-decision .meta { margin-left: 0; text-align: left; }
+  .aima-steps { grid-template-columns: repeat(2, 1fr); }
   .aima-ev { grid-template-columns: 1fr auto; }
   .aima-ev-reason { grid-column: 1 / -1; }
 }
@@ -385,7 +397,7 @@ def live_pipeline_html(completed_tasks: int, ticker: str) -> str:
     t = esc(ticker)
     if completed_tasks == 0:
         states = ("working", "waiting", "waiting")
-        notes = (f"Fetching price data and news for {t}…", "Waiting for the Advisor's signal.",
+        notes = (f"Researching {t}: price, news, and SEC filings…", "Waiting for the Advisor's signal.",
                  "Standing by to check any order.")
     elif completed_tasks == 1:
         states = ("done", "working", "working")
@@ -400,6 +412,84 @@ def live_pipeline_html(completed_tasks: int, ticker: str) -> str:
         card_html(*_TRADER, TRADER_COLOR, states[1], note=notes[1]),
         card_html(*_MONITOR, MONITOR_COLOR, states[2], note=notes[2]),
     ])
+
+
+# --- step-by-step progress while a run is in progress ---
+# (key, label, why it matters, the tool that marks the step)
+
+_STEPS = (
+    ("price", "Checking the price", "Where the stock trades today compared with its past year.",
+     "get stock price data"),
+    ("news", "Reading the news", "What other investors are reacting to right now.", "get stock news"),
+    ("filings", "Searching SEC filings", "The company's own reports of its risks and results.",
+     "search sec filings"),
+    ("weigh", "Weighing the evidence", "Deciding BUY, SELL, or HOLD, and how confident to be.", None),
+    ("trader", "Trader decides", "Checks the portfolio and whether the confidence clears the threshold.",
+     "check portfolio"),
+    ("risk", "Risk check", "Fixed rules check any order, then the account is reviewed.",
+     "execute paper trade"),
+)
+_ADVISOR_TOOLS = ("get stock price data", "get stock news", "search sec filings")
+
+
+def new_progress() -> dict:
+    """Progress of a live run. Updated from CrewAI's events and read by live_steps_html."""
+    return {"completed": 0, "done": False, "error": None, "running": {}, "used": set()}
+
+
+def _tool_key(name: str | None) -> str:
+    return (name or "").replace("_", " ").strip().lower()
+
+
+def record_tool(progress: dict, tool_name: str | None, started: bool) -> None:
+    """Counts a tool call starting or ending (finished or failed). Tools can run in parallel."""
+    key = _tool_key(tool_name)
+    running = progress["running"]
+    if started:
+        running[key] = running.get(key, 0) + 1
+        progress["used"].add(key)
+    else:
+        running[key] = max(running.get(key, 0) - 1, 0)
+
+
+def step_states(progress: dict) -> dict:
+    """waiting, working, or done for each step."""
+    completed, running, used = progress["completed"], progress["running"], progress["used"]
+
+    def tool_state(tool):
+        if completed >= 1 or (tool in used and not running.get(tool)):
+            return "done"
+        return "working" if running.get(tool) else "waiting"
+
+    states = {key: tool_state(tool) for key, _, _, tool in _STEPS[:3]}
+    advisor_busy = any(running.get(t) for t in _ADVISOR_TOOLS)
+    if completed >= 1:
+        states["weigh"] = "done"
+    elif any(t in used for t in _ADVISOR_TOOLS) and not advisor_busy:
+        states["weigh"] = "working"
+    else:
+        states["weigh"] = "waiting"
+    states["trader"] = "done" if completed >= 2 else "working" if completed == 1 else "waiting"
+    if progress["done"]:
+        states["risk"] = "done"
+    elif completed >= 2 or "execute paper trade" in used:
+        states["risk"] = "working"
+    else:
+        states["risk"] = "waiting"
+    return states
+
+
+_STEP_MARKS = {"done": "✓", "working": '<span class="aima-dot"></span>', "waiting": "○"}
+
+
+def live_steps_html(progress: dict) -> str:
+    states = step_states(progress)
+    items = "".join(
+        f'<div class="aima-step {states[key]}"><div class="s-head"><span class="s-mark">'
+        f'{_STEP_MARKS[states[key]]}</span>{esc(label)}</div><div class="s-why">{esc(why)}</div></div>'
+        for key, label, why, _ in _STEPS
+    )
+    return f'<div class="aima-steps">{items}</div>'
 
 
 def _colored(text: str, color: str) -> str:
