@@ -11,7 +11,7 @@ import json
 import math
 from datetime import datetime
 
-from first_ai_agents.signals import parse_sentiment, parse_signal
+from first_ai_agents.signals import parse_evidence, parse_sentiment, parse_signal
 
 ADVISOR_COLOR = "#58A6FF"
 TRADER_COLOR = "#3DD6C6"
@@ -75,6 +75,22 @@ header[data-testid="stHeader"] { background: transparent; }
 .aima-decision .why { flex-basis: 100%; font-size: .86rem; color: var(--aima-muted); }
 .aima-decision .question { flex-basis: 100%; font-size: .74rem; color: var(--aima-muted); }
 
+.aima-term { border-bottom: 1px dotted var(--aima-muted); cursor: help; }
+
+.aima-explain { background: var(--aima-surface); border: 1px solid var(--aima-border); border-radius: 12px;
+  padding: 16px 20px; margin-bottom: 10px; }
+.aima-explain-head { font-weight: 700; font-size: .95rem; color: var(--aima-text); margin-bottom: 2px; }
+.aima-explain-sub { font-size: .78rem; color: var(--aima-muted); margin-bottom: 10px; }
+.aima-ev { display: grid; grid-template-columns: 118px 92px 1fr; gap: 4px 14px; align-items: baseline;
+  padding: 9px 0; border-top: 1px solid var(--aima-border); font-size: .86rem; }
+.aima-ev-factor { font-weight: 600; color: var(--aima-text); }
+.aima-ev-lean { font-family: var(--aima-mono); font-size: .78rem; font-weight: 700; }
+.aima-ev-reason { color: var(--aima-text); line-height: 1.5; }
+.aima-explain-sum { border-top: 1px solid var(--aima-border); padding-top: 10px; margin-top: 2px;
+  font-size: .86rem; color: var(--aima-text); line-height: 1.6; }
+.aima-explain-sum b { color: var(--aima-text); }
+.aima-explain-sum .muted { color: var(--aima-muted); }
+
 .aima-limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; margin: 4px 0 8px; }
 .aima-limit { background: var(--aima-surface); border: 1px solid var(--aima-border); border-radius: 10px; padding: 12px 14px; }
 .aima-limit .aima-value { font-size: 1.25rem; }
@@ -84,6 +100,8 @@ header[data-testid="stHeader"] { background: transparent; }
   .aima-arrow { transform: rotate(90deg); }
   .aima-paper { margin-left: 0; }
   .aima-decision .meta { margin-left: 0; text-align: left; }
+  .aima-ev { grid-template-columns: 1fr auto; }
+  .aima-ev-reason { grid-column: 1 / -1; }
 }
 </style>
 """
@@ -128,6 +146,101 @@ def fmt_confidence(signal: dict | None) -> str:
     return signal["label"] or "—"
 
 
+# --- plain-English glossary ---
+# Each term: (name shown in the glossary, what it means, why it matters).
+# Written here, not by the LLM, so the definitions are always the same and always right.
+
+GLOSSARY = {
+    "price trend": ("Price trend",
+                    "How the stock's price has moved recently, and where it sits between its lowest and "
+                    "highest price of the past year (its 52-week range).",
+                    "A stock near its yearly high has momentum; one near its low may be a bargain, or may "
+                    "be in trouble."),
+    "52-week range": ("52-week range",
+                      "The lowest and highest prices the stock traded at over the past year.",
+                      "It shows whether today's price is high or low compared with the recent past."),
+    "valuation": ("Valuation",
+                  "How expensive the stock is compared with the profit the company makes. The usual "
+                  "measure is the P/E ratio.",
+                  "A great company can still be a poor buy if its shares already cost too much."),
+    "p/e ratio": ("P/E ratio",
+                  "Price-to-earnings ratio: the share price divided by one year of profit per share. A P/E "
+                  "of 20 means investors pay $20 for every $1 of yearly profit.",
+                  "A high P/E means investors expect fast growth. If that growth doesn't come, the price "
+                  "can fall hard."),
+    "news": ("News sentiment",
+             "Whether recent headlines about the company are mostly good, mostly bad, or mixed.",
+             "News moves prices in the short term, and shows what other investors are reacting to."),
+    "filings": ("SEC filings (10-K, 10-Q)",
+                "Reports every public U.S. company must file with the Securities and Exchange Commission. "
+                "The 10-K is the yearly report and the 10-Q the quarterly one.",
+                "They are the company's own legally required account of its results and of the risks it "
+                "faces, so they are harder to spin than headlines."),
+    "sentiment": ("Bullish, bearish, neutral",
+                  "Bullish means expecting the price to rise; bearish means expecting it to fall; neutral "
+                  "means no clear direction.",
+                  "The Advisor tags each kind of evidence this way, then weighs them together."),
+    "confidence": ("Confidence",
+                   "The Advisor's own 0 to 1 rating of how strong the evidence is: 0.80 or more when all "
+                   "four kinds of evidence agree, 0.50 to 0.79 when they're mixed but lean one way, and "
+                   "below 0.50 when they're weak or contradict each other.",
+                   "It decides whether the Trader is allowed to act on the signal."),
+    "threshold": ("Confidence threshold",
+                  "The lowest confidence at which the Trader may place an order. The default is 0.70.",
+                  "It's a safety rule: weak or mixed signals don't turn into trades."),
+    "risk monitor": ("Risk Monitor",
+                     "Fixed rules written in code, with no AI, that check every order: how many shares, how "
+                     "many trades a day, and how much of the account goes into one stock.",
+                     "Like the risk desk at a real trading firm, it stops mistakes no matter how confident "
+                     "the AI is."),
+    "pre-trade check": ("Pre-trade check",
+                        "The Risk Monitor's check of an order against its limits, before the order is sent.",
+                        "A bad order is stopped before it can do any damage."),
+    "post-run checks": ("Post-run checks",
+                        "After each run, the Risk Monitor updates the status of recent orders and flags "
+                        "positions that have lost a lot of value.",
+                        "Problems get noticed even when nobody is watching the account."),
+    "fill price": ("Fill price",
+                   "The price an order actually traded at.",
+                   "It can differ a little from the last price shown, because prices move between quotes."),
+    "position": ("Position",
+                 "Shares of a company the account owns right now.",
+                 "Each position gains or loses value as its stock price moves."),
+    "paper trading": ("Paper trading",
+                      "Trading with simulated money at real market prices, through Alpaca's practice account.",
+                      "You can test a strategy without risking real money."),
+    "hit rate": ("Hit rate",
+                 "The share of BUY and SELL signals that went the right way: a BUY is a hit if the stock "
+                 "rose, a SELL if it fell.",
+                 "It's the simplest test of whether the signals beat a coin flip, but it needs about 20 "
+                 "signals or more before it means much."),
+    "s&p 500": ("S&P 500 benchmark",
+                "The S&P 500 is an index of 500 large U.S. companies. AIMA compares each signal with SPY, a "
+                "fund that tracks it.",
+                "If the signals can't beat simply buying the whole market, they aren't adding value."),
+}
+
+# Dashboard labels that point at a glossary entry under another name
+_TERM_ALIASES = {"price": "price trend", "news sentiment": "news",
+                 "sec filings": "filings", "bullish": "sentiment", "bearish": "sentiment",
+                 "neutral": "sentiment", "positions": "position", "warnings": "post-run checks"}
+
+
+def term(label: str, key: str | None = None) -> str:
+    """The label, escaped, with its plain-English definition shown on hover if it has one."""
+    key = (key or label).lower()
+    entry = GLOSSARY.get(_TERM_ALIASES.get(key, key))
+    if not entry:
+        return esc(label)
+    return f'<span class="aima-term" title="{esc(entry[1] + " " + entry[2])}">{esc(label)}</span>'
+
+
+def glossary_markdown() -> str:
+    """The whole glossary as a Markdown list, for the "Key terms" panel."""
+    return "\n".join(f"- **{name}:** {meaning} *Why it matters:* {why}"
+                     for name, meaning, why in GLOSSARY.values()).replace("$", "\\$")
+
+
 # --- the run view shown on the cards ---
 
 def build_run_view(run, trades, events, stock: dict | None) -> dict:
@@ -168,6 +281,7 @@ def build_run_view(run, trades, events, stock: dict | None) -> dict:
         "signal": signal,
         "threshold": run["threshold"],
         "sentiment": parse_sentiment(run["analysis"]),
+        "evidence": parse_evidence(run["analysis"]),
         "price": (stock or {}).get("currentPrice"),
         "closes": (stock or {}).get("closes") or [],
         "trade": trade,
@@ -235,7 +349,7 @@ _STATE_LABELS = {
 def card_html(name: str, kind: str, role: str, color: str, state: str,
               rows=(), note: str = "") -> str:
     """rows are (label, value_html) pairs; value_html must already be escaped."""
-    body = "".join(f'<div class="aima-row"><span class="k">{esc(k)}</span><span class="v">{v}</span></div>'
+    body = "".join(f'<div class="aima-row"><span class="k">{term(k)}</span><span class="v">{v}</span></div>'
                    for k, v in rows)
     if note:
         body += f'<div class="aima-note">{note}</div>'
@@ -410,6 +524,81 @@ def decision_html(view: dict) -> str:
             + (f'<span class="why">{why}</span>' if why else "")
             + f'<span class="question">“{esc(view["question"])}” · {esc((view["experience"] or "").title())} · '
               f'{esc(fmt_time(view["run_at"]))}</span></div>')
+
+
+_FACTOR_LABELS = {"PRICE TREND": "Price trend", "VALUATION": "Valuation", "NEWS": "News", "FILINGS": "SEC filings"}
+_LEAN_LABELS = {"BULLISH": "▲ Bullish", "BEARISH": "▼ Bearish", "NEUTRAL": "● Neutral"}
+_RUBRIC = ("Its rule of thumb: 0.80 or more when all four kinds of evidence agree, 0.50 to 0.79 when "
+           "they're mixed but lean one way, below 0.50 when they're weak or contradict each other.")
+
+
+def _evidence_summary(evidence: list[dict], action: str | None) -> str:
+    up = sum(e["lean"] == "BULLISH" for e in evidence)
+    down = sum(e["lean"] == "BEARISH" for e in evidence)
+    flat = len(evidence) - up - down
+    n = len(evidence)
+    if action == "BUY":
+        return f"{up} of {n} kinds of evidence point up."
+    if action == "SELL":
+        return f"{down} of {n} kinds of evidence point down."
+    return f"The evidence was mixed: {up} up, {down} down, {flat} neutral."
+
+
+def _next_step(view: dict) -> str:
+    """What happened after the Advisor's signal, and why that rule exists."""
+    signal, threshold, kind = view["signal"] or {}, view["threshold"], view["kind"]
+    confidence = signal.get("confidence")
+    if kind == "blocked":
+        return ("<b>What happened next:</b> the signal was strong enough to trade, but the " + term("Risk Monitor") +
+                f" blocked the order: {esc(view['block_reason'] or 'it broke a risk limit')}. "
+                "Its limits are fixed rules, like a trading firm's risk desk, and no AI can override them.")
+    if kind == "failed":
+        return "<b>What happened next:</b> the Trader tried to place the order, but Alpaca could not accept it."
+    if kind in ("buy", "sell") and view["recorded"]:
+        met = f" {confidence:.2f} met the {threshold:.2f} threshold, so" if confidence is not None and threshold is not None else ""
+        return (f"<b>What happened next:</b>{met} the Trader placed the order, after the " + term("Risk Monitor") +
+                " checked it against its limits.")
+    if signal.get("action") == "HOLD":
+        return ("<b>What happened next:</b> HOLD means the evidence didn't justify buying or selling, "
+                "so no order was placed.")
+    if confidence is not None and threshold is not None and confidence < threshold:
+        return (f"<b>What happened next:</b> {confidence:.2f} is below the {threshold:.2f} " + term("threshold") +
+                ", so the Trader held. The threshold is a safety rule: weak or mixed signals don't become trades.")
+    return ""
+
+
+def explain_html(view: dict) -> str:
+    """The "Why the Advisor said ..." card: each kind of evidence in plain English, then
+    how it adds up to the confidence score and what the system did with it."""
+    evidence = view.get("evidence") or []
+    if not evidence:
+        return ('<div class="aima-explain"><div class="aima-explain-sub">The plain-English breakdown of '
+                'the evidence appears for runs made from December 2026 on. Run the agents to see it.'
+                '</div></div>')
+    signal = view["signal"] or {}
+    action = signal.get("action")
+    head = f"Why the Advisor said {esc(action)}" if action else "What the Advisor found"
+
+    rows = "".join(
+        f'<div class="aima-ev"><span class="aima-ev-factor">'
+        f'{term(_FACTOR_LABELS[e["factor"]], e["factor"].lower())}</span>'
+        f'<span class="aima-ev-lean" style="color:{_SENTIMENT_COLORS[e["lean"]]}">{_LEAN_LABELS[e["lean"]]}</span>'
+        f'<span class="aima-ev-reason">{esc(e["reason"])}</span></div>'
+        for e in evidence
+    )
+
+    summary = esc(_evidence_summary(evidence, action))
+    if signal.get("confidence") is not None:
+        summary += (f" That's why the Advisor rated its " + term("confidence") +
+                    f" <b>{signal['confidence']:.2f}</b>. <span class=\"muted\">{esc(_RUBRIC)}</span>")
+    next_step = _next_step(view)
+    if next_step:
+        summary += f"<br>{next_step}"
+
+    return (f'<div class="aima-explain"><div class="aima-explain-head">{head}</div>'
+            f'<div class="aima-explain-sub">The Advisor weighs four kinds of evidence. '
+            f'Hover over an underlined term to see what it means.</div>'
+            f'{rows}<div class="aima-explain-sum">{summary}</div></div>')
 
 
 def limits_html(limits: dict) -> str:

@@ -22,7 +22,22 @@ analyze_investment_question:
        - 0.50 to 0.79: the evidence is mixed but leans one way.
        - Below 0.50: the evidence is weak, thin, or contradictory.
        Judge the evidence honestly; this number decides whether a trade is allowed.
-    7. End your response with these two lines, exactly in this format:
+    7. Summarize each of the four kinds of evidence in one EVIDENCE line: which
+       way it leans and one sentence explaining why. Each sentence must:
+       - use a real number from your tools (a price change, the P/E ratio, a
+         headline, a filing date),
+       - explain any finance term it uses in plain words a {experience_level}
+         investor understands (for example "a P/E of 45 means investors pay
+         $45 for every $1 of yearly profit"),
+       - say why that matters for the stock.
+       In the EVIDENCE and SENTIMENT lines, use only the words BULLISH, BEARISH,
+       or NEUTRAL, never MIXED: when the evidence is mixed, write NEUTRAL. If a source was unavailable, mark it
+       NEUTRAL and say so.
+    8. End your response with these six lines, exactly in this format:
+       EVIDENCE: PRICE TREND | [BULLISH/BEARISH/NEUTRAL] | [one sentence]
+       EVIDENCE: VALUATION | [BULLISH/BEARISH/NEUTRAL] | [one sentence]
+       EVIDENCE: NEWS | [BULLISH/BEARISH/NEUTRAL] | [one sentence]
+       EVIDENCE: FILINGS | [BULLISH/BEARISH/NEUTRAL] | [one sentence]
        SENTIMENT: [BULLISH/BEARISH/NEUTRAL]
        TRADE SIGNAL: [BUY/HOLD/SELL] {ticker} | Qty: 5 | Confidence: [0.00-1.00]
   expected_output: >
@@ -35,6 +50,9 @@ analyze_investment_question:
       "(10-Q filed 2026-08-26)". If the filings were unavailable, say so here.
     - A clear recommendation (Buy / Hold / Sell) with reasoning written for
       a {experience_level} investor
+    - Four EVIDENCE lines (PRICE TREND, VALUATION, NEWS, FILINGS), each with
+      its lean and one plain-English sentence, for example:
+      EVIDENCE: VALUATION | BEARISH | At a P/E of 45, investors pay $45 for every $1 of yearly profit, which is expensive for a chipmaker.
     - A SENTIMENT line: SENTIMENT: BULLISH/BEARISH/NEUTRAL
     - A final TRADE SIGNAL line with a numeric confidence, for example:
       TRADE SIGNAL: BUY {ticker} | Qty: 5 | Confidence: 0.72

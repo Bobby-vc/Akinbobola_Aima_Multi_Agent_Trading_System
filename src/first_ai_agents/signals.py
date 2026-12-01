@@ -1,5 +1,7 @@
 """Reads the structured lines the Advisor ends its analysis with:
 
+    EVIDENCE: PRICE TREND | BULLISH | NVDA is up 8% this month and near its 52-week high.
+    (one EVIDENCE line each for PRICE TREND, VALUATION, NEWS, and FILINGS)
     SENTIMENT: BULLISH
     TRADE SIGNAL: BUY NVDA | Qty: 5 | Confidence: 0.78
 
@@ -9,7 +11,8 @@ said, and by the dashboard to fill in the agent cards.
 import re
 
 _SIGNAL_RE = re.compile(r"TRADE SIGNAL:\s*(BUY|HOLD|SELL)\b(.*)", re.IGNORECASE)
-_SENTIMENT_RE = re.compile(r"SENTIMENT[^\n:]*:\s*(BULLISH|BEARISH|NEUTRAL)", re.IGNORECASE)
+# GPT-4o sometimes writes MIXED for neutral, so it is read as NEUTRAL
+_SENTIMENT_RE = re.compile(r"SENTIMENT[^\n:]*:\s*(BULLISH|BEARISH|NEUTRAL|MIXED)", re.IGNORECASE)
 _TICKER_RE = re.compile(r"\s*([A-Z][A-Z.\-]{0,9})\b", re.IGNORECASE)
 _QTY_RE = re.compile(r"Qty:\s*(\d+)", re.IGNORECASE)
 _CONFIDENCE_RE = re.compile(r"Confidence:\s*(\d*\.?\d+)\s*(%?)", re.IGNORECASE)
@@ -54,4 +57,31 @@ def parse_signal(text: str | None) -> dict | None:
 
 def parse_sentiment(text: str | None) -> str | None:
     matches = _SENTIMENT_RE.findall(_strip_markdown(text))
-    return matches[-1].upper() if matches else None
+    return _lean(matches[-1]) if matches else None
+
+
+def _lean(word: str) -> str:
+    word = word.upper()
+    return "NEUTRAL" if word == "MIXED" else word
+
+
+# The four kinds of evidence the Advisor weighs, in the order the dashboard shows them
+EVIDENCE_FACTORS = ("PRICE TREND", "VALUATION", "NEWS", "FILINGS")
+_EVIDENCE_RE = re.compile(
+    r"EVIDENCE:\s*(PRICE TREND|VALUATION|NEWS|FILINGS)\s*\|\s*(BULLISH|BEARISH|NEUTRAL|MIXED)\s*\|\s*(.+)",
+    re.IGNORECASE,
+)
+
+
+def parse_evidence(text: str | None) -> list[dict]:
+    """Reads the Advisor's evidence lines, for example
+
+        EVIDENCE: VALUATION | BEARISH | At a P/E of 45, investors pay $45 for each $1 of profit...
+
+    Returns one dict per factor (factor, lean, reason) in EVIDENCE_FACTORS order.
+    If a factor appears more than once, the last line wins. Runs saved before the
+    Advisor wrote these lines return an empty list."""
+    found = {}
+    for factor, lean, reason in _EVIDENCE_RE.findall(_strip_markdown(text)):
+        found[factor.upper()] = {"factor": factor.upper(), "lean": _lean(lean), "reason": reason.strip()}
+    return [found[f] for f in EVIDENCE_FACTORS if f in found]

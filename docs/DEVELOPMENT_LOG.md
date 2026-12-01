@@ -252,6 +252,20 @@ At five tickers a day, the watchlist passes 20 runs on the fourth trading day; t
 
 ---
 
+## 19. Plain-English explanations of each decision (December 1, 2026)
+
+**Why:** Feedback after the class presentation: users should understand the finance terms and the *why* behind each decision, not just see "BUY, confidence 0.72".
+
+**What changed:**
+- `config/tasks.yaml`: the Advisor now ends with four EVIDENCE lines (price trend, valuation, news, SEC filings), each with its lean (bullish, bearish, or neutral) and one sentence that uses a real number and explains any finance term at the user's experience level.
+- `signals.py`: `parse_evidence` reads those lines. "MIXED", which GPT-4o sometimes writes despite the instructions, is read as NEUTRAL, for sentiment too.
+- `ui.py`, `app.py`: a "Why the Advisor said ..." card under the decision lists the evidence, shows how it adds up to the confidence score, and explains what happened next and why the rule exists (the threshold, or a Risk Monitor block). Finance terms on the cards are underlined and show a definition on hover, and a "Key terms explained" panel lists them all. The definitions are written in the code, not by the LLM, so they are always the same.
+- Tests: 16 new tests (133 in total).
+
+**Found in real runs:** two AMD runs a few minutes apart described the same price differently, one as "nearing its 52-week high" and one as "midway in its 52-week range". The Advisor's reading of the same data is not always consistent, which is a reason to test consistency in future work.
+
+---
+
 ## How the changes were tested
 
 The checks below are now part of the test suite in `tests/` (see step 9).

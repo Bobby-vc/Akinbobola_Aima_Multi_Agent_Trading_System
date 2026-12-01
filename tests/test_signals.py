@@ -1,6 +1,6 @@
 import pytest
 
-from first_ai_agents.signals import parse_sentiment, parse_signal
+from first_ai_agents.signals import parse_evidence, parse_sentiment, parse_signal
 
 
 @pytest.mark.parametrize("text, action, ticker, qty, confidence", [
@@ -43,3 +43,36 @@ def test_no_signal():
 ])
 def test_parse_sentiment(text, expected):
     assert parse_sentiment(text) == expected
+
+
+ANALYSIS_WITH_EVIDENCE = """Some analysis first.
+EVIDENCE: VALUATION | bearish | At a P/E of 45, investors pay $45 for every $1 of yearly profit.
+**EVIDENCE:** PRICE TREND | BULLISH | Up 8% this month, near its 52-week high.
+EVIDENCE: NEWS | NEUTRAL | Headlines were mixed.
+EVIDENCE: FILINGS | BULLISH | The 10-Q filed 2026-08-26 shows revenue up 20%.
+SENTIMENT: BULLISH
+TRADE SIGNAL: BUY NVDA | Qty: 5 | Confidence: 0.72"""
+
+
+def test_parse_evidence_returns_factors_in_display_order():
+    evidence = parse_evidence(ANALYSIS_WITH_EVIDENCE)
+    assert [e["factor"] for e in evidence] == ["PRICE TREND", "VALUATION", "NEWS", "FILINGS"]
+    assert evidence[1] == {"factor": "VALUATION", "lean": "BEARISH",
+                           "reason": "At a P/E of 45, investors pay $45 for every $1 of yearly profit."}
+
+
+def test_parse_evidence_ignores_the_template_and_keeps_the_last_line():
+    text = ("EVIDENCE: NEWS | [BULLISH/BEARISH/NEUTRAL] | [one sentence]\n"
+            "EVIDENCE: NEWS | BEARISH | First take.\nEVIDENCE: NEWS | BULLISH | Final take.")
+    assert parse_evidence(text) == [{"factor": "NEWS", "lean": "BULLISH", "reason": "Final take."}]
+
+
+@pytest.mark.parametrize("text", [None, "", "TRADE SIGNAL: BUY NVDA | Confidence: 0.7"])
+def test_older_runs_have_no_evidence(text):
+    assert parse_evidence(text) == []
+
+
+def test_mixed_is_read_as_neutral():
+    text = "EVIDENCE: NEWS | MIXED | Good and bad headlines.\nSENTIMENT: MIXED"
+    assert parse_evidence(text)[0]["lean"] == "NEUTRAL"
+    assert parse_sentiment(text) == "NEUTRAL"

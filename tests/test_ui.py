@@ -89,3 +89,57 @@ def test_markdown_safe_escapes_dollar_signs():
 def test_sparkline_needs_two_points():
     assert ui.sparkline_svg([1.0]) == ""
     assert ui.sparkline_svg([1.0, 2.0]).startswith('<img src="data:image/svg+xml;base64,')
+
+
+EVIDENCE = """EVIDENCE: PRICE TREND | BULLISH | Up 8% this month.
+EVIDENCE: VALUATION | BEARISH | At a P/E of 45, it's expensive.
+EVIDENCE: NEWS | BULLISH | Strong earnings headlines.
+EVIDENCE: FILINGS | BULLISH | Revenue grew 20% in the latest 10-Q.
+SENTIMENT: BULLISH
+"""
+
+
+def test_explain_card_walks_through_the_evidence():
+    run = make_run(analysis=EVIDENCE + "TRADE SIGNAL: BUY NVDA | Qty: 5 | Confidence: 0.72")
+    html = ui.explain_html(view_for(run, trades=[make_trade("filled")]))
+    assert "Why the Advisor said BUY" in html
+    assert "3 of 4 kinds of evidence point up." in html
+    assert "<b>0.72</b>" in html
+    assert "0.72 met the 0.70 threshold" in html
+    assert html.index("Price trend") < html.index("Valuation") < html.index("News") < html.index("SEC filings")
+
+
+def test_explain_card_says_why_the_threshold_held_the_trade():
+    run = make_run(analysis=EVIDENCE + "TRADE SIGNAL: BUY NVDA | Qty: 5 | Confidence: 0.62")
+    html = ui.explain_html(view_for(run))
+    assert "0.62 is below the 0.70" in html
+    assert "weak or mixed signals don't become trades" in html
+
+
+def test_explain_card_explains_a_block():
+    run = make_run(analysis=EVIDENCE + "TRADE SIGNAL: BUY NVDA | Qty: 5 | Confidence: 0.8")
+    events = [{"level": "block", "category": "order", "message": "Daily trade limit reached"}]
+    html = ui.explain_html(view_for(run, [make_trade("blocked")], events))
+    assert "Daily trade limit reached" in html and "no AI can override them" in html
+
+
+def test_explain_card_for_older_runs():
+    assert "appears for runs made from December 2026 on" in ui.explain_html(view_for())
+
+
+def test_explain_card_escapes_agent_text():
+    run = make_run(analysis="EVIDENCE: NEWS | BULLISH | <script>alert(1)</script>\n"
+                            "TRADE SIGNAL: BUY NVDA | Confidence: 0.8")
+    assert "<script>" not in ui.explain_html(view_for(run))
+
+
+def test_terms_get_a_plain_english_definition():
+    assert 'title="Price-to-earnings ratio' in ui.term("P/E ratio")
+    assert 'class="aima-term"' in ui.term("Threshold")
+    assert ui.term("Order") == "Order"  # no definition, so no tooltip
+    assert 'class="aima-term"' in ui.run_pipeline_html(view_for())  # card labels get tooltips
+
+
+def test_glossary_escapes_dollar_signs_for_markdown():
+    text = ui.glossary_markdown()
+    assert "**P/E ratio:**" in text and "\$20" in text and " $20" not in text

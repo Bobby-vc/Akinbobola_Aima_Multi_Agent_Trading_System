@@ -146,6 +146,7 @@ else:
     view = load_run_view(run)
     pipeline_slot.html(ui.run_pipeline_html(view))
     st.html(ui.decision_html(view))
+    st.html(ui.explain_html(view))
 
     a_col, t_col = st.columns(2)
     with a_col.expander("Advisor analysis", icon=":material/insights:"):
@@ -156,6 +157,9 @@ else:
     if logs:
         with st.expander("Agent logs", icon=":material/terminal:"):
             st.code(logs, language=None)
+
+with st.expander("Key terms explained", icon=":material/menu_book:"):
+    st.markdown(ui.glossary_markdown())
 
 # ── Detail tabs ────────────────────────────────────────────────────────────────
 st.write("")
