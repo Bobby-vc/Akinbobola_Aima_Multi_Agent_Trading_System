@@ -1,7 +1,8 @@
 .DS_Store
 
-# Local SQLite database
+# Local SQLite database, and the data folder Docker uses
 trading.db
+data/
 
 # Agent output from scheduled watchlist runs
 logs/

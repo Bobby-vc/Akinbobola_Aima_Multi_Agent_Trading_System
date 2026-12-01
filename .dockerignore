@@ -1,0 +1,23 @@
+# Secrets: passed at run time, never baked into the image
+.env
+.envrc
+.streamlit/secrets.toml
+
+# Local data, mounted as volumes instead
+trading.db
+filings_db/
+data/
+logs/
+trade_report.md
+
+# Not needed to run the app
+.git/
+.venv/
+**/__pycache__/
+.pytest_cache/
+tests/
+docs/
+scripts/
+knowledge/
+architecture_diagram.png
+AGENTS.md

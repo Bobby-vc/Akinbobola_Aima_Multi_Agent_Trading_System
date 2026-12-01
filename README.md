@@ -169,8 +169,10 @@ Run it from the project root so Streamlit picks up the theme in `.streamlit/conf
 
 - **Account bar**: portfolio value (with the change since the previous snapshot), cash, buying power, and position count. **Sync** loads the latest figures from Alpaca.
 - **Question form**: a question, a ticker, an experience level, and a confidence threshold slider.
-- **Agent pipeline**: one card each for the Advisor, Trader, and Risk Monitor. During a run the cards light up as each agent works; afterwards they show the Advisor's sentiment, signal, and 5-day price trend, the Trader's decision and order status, and the Monitor's checks and warnings.
+- **Agent pipeline**: one card each for the Advisor, Trader, and Risk Monitor. During a run the cards light up as each agent works, and six steps underneath (checking the price, reading the news, searching SEC filings, weighing the evidence, Trader decides, risk check) show what is happening and why it matters; afterwards the cards show the Advisor's sentiment, signal, and 5-day price trend, the Trader's decision and order status, and the Monitor's checks and warnings.
 - **Decision banner**: BUY, SELL, HOLD, BLOCKED, or FAILED, with the order details and the reason. It reflects what was actually recorded (orders, blocks, and failures), not the Trader's own description.
+- **Why the Advisor said BUY, SELL, or HOLD**: the four kinds of evidence (price trend, valuation, news, SEC filings), each marked bullish, bearish, or neutral with one plain-English sentence, then how they add up to the confidence score and why the threshold or the Risk Monitor did what it did.
+- **Plain-English terms**: finance terms on the cards are underlined and show a definition on hover, and a **Key terms explained** panel lists them all.
 - **Advisor analysis and Trader report**: the full text from each agent, plus the agent logs for runs made in the current session.
 - **Tabs**: Performance (how past signals turned out; see below), Positions with color-coded P&L, every Trade, a Portfolio value chart, the Risk Monitor's limits and event log, and a Run History that lets you show any past run in the pipeline.
 
@@ -227,6 +229,20 @@ uv run index_filings NVDA AMD   # just these
 
 Indexing a full 10-K costs well under a cent in embeddings.
 
+### Running with Docker
+
+The dashboard and the daily watchlist can also run in a container, the first step toward hosting AIMA in the cloud. You need [Docker Desktop](https://www.docker.com/products/docker-desktop/) running and a `.env` file as described in Installation.
+
+```bash
+docker compose up -d --build        # build and start the dashboard at http://localhost:8501
+docker compose run --rm watchlist   # run today's watchlist once
+docker compose down                 # stop the dashboard
+```
+
+- **Secrets stay out of the image.** `.env` is excluded from the build and read only when a container starts.
+- **Data lives outside the container.** The database and the SEC filings index are kept in `data/` and the watchlist logs in `logs/`, so they survive rebuilds. A new `data/` folder starts with an empty database; to use your existing history, stop the container and copy `trading.db` into `data/` first.
+- **One image, two jobs.** The dashboard service runs continuously; the watchlist service runs only when called.
+
 ### Running the Tests
 
 The test suite runs against a temporary database and stand-ins for OpenAI and Alpaca, so it never places orders or touches `trading.db`:
@@ -274,7 +290,7 @@ first_ai_agents/
 │   ├── watchlist.py           # Daily runs over the watchlist (run_watchlist)
 │   ├── performance.py         # Scores past signals against market prices
 │   ├── filings.py             # SEC filings search with ChromaDB (index_filings)
-│   ├── signals.py             # Reads the Advisor's TRADE SIGNAL and SENTIMENT lines
+│   ├── signals.py             # Reads the Advisor's EVIDENCE, SENTIMENT, and TRADE SIGNAL lines
 │   └── main.py                # Entry point with user input prompts
 ├── .streamlit/config.toml     # Dashboard theme (colors and fonts)
 ├── docs/DEVELOPMENT_LOG.md    # History of changes since the submission
@@ -283,6 +299,9 @@ first_ai_agents/
 ├── trade_report.md            # Auto-generated after each run
 ├── trading.db                 # SQLite database (created on first use, not committed)
 ├── filings_db/                # ChromaDB index of SEC filings (created on first use, not committed)
+├── Dockerfile                 # Container image for the dashboard and watchlist
+├── compose.yaml               # Docker services: dashboard and watchlist
+├── data/                      # Database and filings index used by Docker (not committed)
 ├── pyproject.toml
 └── .env                       # API keys (not committed to repo)
 ```

@@ -1,0 +1,26 @@
+# Start the dashboard:      docker compose up -d --build     (then open http://localhost:8501)
+# Run today's watchlist:    docker compose run --rm watchlist
+# Stop everything:          docker compose down
+#
+# API keys come from .env at run time. The database, the SEC filings index, and the
+# watchlist logs are kept in ./data and ./logs on this computer.
+
+x-aima: &aima
+  build: .
+  image: aima:latest
+  env_file: .env
+  volumes:
+    - ./data:/app/data
+    - ./logs:/app/logs
+
+services:
+  dashboard:
+    <<: *aima
+    ports:
+      - "8501:8501"
+    restart: unless-stopped
+
+  watchlist:
+    <<: *aima
+    command: ["run_watchlist"]
+    profiles: ["jobs"]  # only runs when asked for, not with "docker compose up"

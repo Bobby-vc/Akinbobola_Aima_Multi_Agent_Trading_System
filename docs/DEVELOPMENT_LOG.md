@@ -281,6 +281,24 @@ At five tickers a day, the watchlist passes 20 runs on the fourth trading day; t
 
 ---
 
+## 21. Docker (December 1, 2026)
+
+**Why:** Feedback after the class presentation: containerize AIMA so it can move to the cloud. In the cloud the daily watchlist would also run every trading day, not only when the laptop is on.
+
+**What changed:**
+- `Dockerfile`: one image (Python 3.12, dependencies installed with uv from `uv.lock`) that runs the dashboard by default and the watchlist on request. It runs as a regular user, and has a health check on Streamlit's `/_stcore/health`.
+- `compose.yaml`: a `dashboard` service on port 8501 and a `watchlist` service that runs only when called. API keys come from `.env` at run time; the database and filings index are kept in `data/`, and logs in `logs/`.
+- `.dockerignore`: keeps `.env`, the local database, logs, tests, and docs out of the image.
+- `README.md`: a "Running with Docker" section.
+
+**Tested:** the container started healthy; a full NVDA run inside it (threshold 1.00, so no order) fetched prices, news, and SEC filings, built the filings index on Linux, and wrote all four evidence lines; the dashboard served from the container showed the run. A first build was 3.4 GB because a recursive `chown` copied the virtual environment into a second layer; setting ownership only on the folders the app writes to brought it to 1.85 GB.
+
+**Possible next step:** nothing in the project imports `crewai_tools`, but the `crewai[tools]` extra installs large libraries (LanceDB, PyArrow, PyMuPDF). Depending on plain `crewai` plus `beautifulsoup4` would make the image smaller.
+
+**Found in the container run:** the Advisor rated a signal 0.80 when 3 of 4 kinds of evidence agreed, though its rubric reserves 0.80 and above for all four agreeing. The new explanation card makes that kind of overconfidence visible.
+
+---
+
 ## How the changes were tested
 
 The checks below are now part of the test suite in `tests/` (see step 9).
