@@ -1,0 +1,21 @@
+# Files never uploaded to Google Cloud Build. Secrets and local data stay on this computer.
+.gcloudignore
+.git/
+.gitignore
+.env
+.envrc
+.streamlit/secrets.toml
+.venv/
+**/__pycache__/
+.pytest_cache/
+trading.db
+filings_db/
+data/
+logs/
+trade_report.md
+docs/
+tests/
+scripts/
+knowledge/
+k8s/
+architecture_diagram.png

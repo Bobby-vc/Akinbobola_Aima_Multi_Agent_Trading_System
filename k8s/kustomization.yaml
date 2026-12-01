@@ -1,0 +1,11 @@
+# kubectl apply -k k8s/   applies everything below with the image set here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - storage.yaml
+  - dashboard.yaml
+  - watchlist.yaml
+images:
+  - name: aima
+    newName: us-central1-docker.pkg.dev/aima-itai3378/aima/aima
+    newTag: latest

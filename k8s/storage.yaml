@@ -1,0 +1,13 @@
+# One persistent disk for the database, the SEC filings index, and the watchlist logs.
+# ReadWriteOnce: the dashboard and the watchlist job share it by running on the same node.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: aima-data
+  labels:
+    app: aima
+spec:
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: 10Gi

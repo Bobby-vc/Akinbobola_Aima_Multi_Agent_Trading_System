@@ -6,24 +6,24 @@ FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 WORKDIR /app
 ENV UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy \
+    UV_NO_CACHE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONIOENCODING=utf-8
 
 # Dependencies first, so code changes don't reinstall them
 COPY pyproject.toml uv.lock ./
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-install-project
+RUN uv sync --locked --no-dev --no-install-project
 
 COPY .streamlit ./.streamlit
 COPY src ./src
-RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev
+RUN uv sync --locked --no-dev
 
 # The database and the SEC filings index live in /app/data, which is mounted as a
 # volume so they survive rebuilds. Watchlist logs go to /app/logs.
 ENV PATH="/app/.venv/bin:$PATH" \
     AIMA_DB_PATH=/app/data/trading.db \
-    AIMA_FILINGS_PATH=/app/data/filings_db
+    AIMA_FILINGS_PATH=/app/data/filings_db \
+    STREAMLIT_CLIENT_TOOLBAR_MODE=minimal
 
 # Run as a regular user, not root. It owns only what the app writes to: the data
 # and log folders, and /app itself for trade_report.md. (A recursive chown would

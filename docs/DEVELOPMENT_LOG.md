@@ -299,6 +299,49 @@ At five tickers a day, the watchlist passes 20 runs on the fourth trading day; t
 
 ---
 
+## 22. Google Cloud: Kubernetes and Cloud Run (December 1, 2026)
+
+**Why:** Feedback after the class presentation: move AIMA to the cloud, using Cloud Run and Kubernetes.
+
+**Design:** the database and the filings index are files that need a lasting disk. Kubernetes can attach a persistent disk; Cloud Run containers have none, and SQLite is not safe on a Cloud Storage mount when two processes write. So the real app runs on GKE Autopilot, and Cloud Run hosts a read-only demo.
+
+**What changed:**
+- `app.py`: `AIMA_READ_ONLY=1` hides running the agents, Sync, and Run checks, and shows a "read-only demo" notice, so the demo needs no API keys. One new test (137 in total).
+- `k8s/`: the dashboard Deployment and a private Service, a 10 GB persistent disk, and the watchlist as a CronJob (weekdays at 9:45 a.m. Central, on the dashboard's node so they share the disk, no automatic retries, paused until the laptop schedule is turned off). `k8s/README.md` covers deploying, opening, updating, and shutting down.
+- `demo.Dockerfile`: the AIMA image plus a snapshot of `trading.db`, for Cloud Run.
+- `Dockerfile`: no BuildKit cache mounts (Cloud Build's builder does not support them); Streamlit's developer toolbar hidden.
+- `.gcloudignore`: only source code and configuration are uploaded to Cloud Build; `.env` and the database stay local.
+
+**Deployed:** project `aima-itai3378`, region `us-central1`. The API keys are a Kubernetes Secret created from `.env` on the laptop. The demo uses IAP with a custom OAuth client, because Google's built-in client works only for projects inside an organization; the OAuth app stays in Testing mode, so only listed test users can sign in.
+
+**Tested:** the copied database matched the laptop's (27 runs, 9 trades, 57 snapshots, 164 monitor events) and survived a pod restart. A full MSFT run inside the cluster, against a throwaway database with a threshold of 1.00, fetched prices, news, and SEC filings and wrote all four evidence lines, with no order placed. An anonymous visit to the demo is redirected to Google sign-in.
+
+---
+
+## 23. Ask without knowing the ticker (December 1, 2026)
+
+**Why:** a beginner may not know that Apple is AAPL. Users can now name the company, or just ask the question.
+
+**What changed:**
+- `ticker_lookup.py` (new): searches Yahoo Finance for a name or ticker and keeps only US-listed stocks and ETFs (Alpaca's market), dropping futures, options, foreign listings, and preferred notes. If the Stock box is blank, `gpt-4o-mini` picks the company out of the question ("Is Warren Buffett's company a good investment?" becomes Berkshire Hathaway), or replies that there is none.
+- `app.py`: the Ticker box is now an optional Stock box. A ticker typed in capitals that is the top match runs straight away; anything else shows the matching stocks, and the agents run only after the user picks one. A question that names no company, or a name with no match, explains what to type instead.
+- `broker.py`, `monitor.py`, `tools/custom_tool.py`: Yahoo writes class shares with a dash (BRK-B) and Alpaca with a dot (BRK.B), so tickers are converted where AIMA calls Alpaca.
+- Tests: 20 new tests (157 in total).
+
+**Tested:** real searches for Apple, Ford, Berkshire Hathaway, NVDA, and nonsense text, and real `gpt-4o-mini` reads of five questions, including "Is the iPhone maker a buy?" (AAPL) and "Is now a good time to invest?" (no company). In the browser, a blank Stock box led to a Berkshire Hathaway choice, and Cancel cleared it, without any agent running.
+
+---
+
+## 24. The daily watchlist moves to the cloud (December 1, 2026)
+
+**Why:** the laptop's scheduled task only ran while the laptop was on, so the track record missed trading days (2 of 10 in November's first weeks).
+
+**What changed:** the laptop's "AIMA daily watchlist" task is disabled and the Kubernetes CronJob is active (`suspend: false`), weekdays at 9:45 a.m. Central. The cloud database is now the record. `docs/K8S_DEMO_SCRIPT.md` is a step-by-step script for presenting the system with `kubectl`.
+
+**Tested before switching:** a one-off copy of the CronJob, with its command replaced by a check that places no orders, ran on the dashboard's node, read the shared database, found the API keys, and wrote to the logs folder.
+
+---
+
 ## How the changes were tested
 
 The checks below are now part of the test suite in `tests/` (see step 9).

@@ -168,7 +168,7 @@ uv run streamlit run src/first_ai_agents/app.py
 Run it from the project root so Streamlit picks up the theme in `.streamlit/config.toml`. The dashboard is laid out as an agent control room:
 
 - **Account bar**: portfolio value (with the change since the previous snapshot), cash, buying power, and position count. **Sync** loads the latest figures from Alpaca.
-- **Question form**: a question, a ticker, an experience level, and a confidence threshold slider.
+- **Question form**: a question, an optional stock, an experience level, and a confidence threshold slider. The Stock box takes a ticker (NVDA) or a company name (Nvidia); left blank, AIMA finds the company in the question ("Should I buy Apple?"). A ticker typed in capitals runs straight away; otherwise the dashboard lists the matching US stocks and ETFs and the user confirms one before any agent runs.
 - **Agent pipeline**: one card each for the Advisor, Trader, and Risk Monitor. During a run the cards light up as each agent works, and six steps underneath (checking the price, reading the news, searching SEC filings, weighing the evidence, Trader decides, risk check) show what is happening and why it matters; afterwards the cards show the Advisor's sentiment, signal, and 5-day price trend, the Trader's decision and order status, and the Monitor's checks and warnings.
 - **Decision banner**: BUY, SELL, HOLD, BLOCKED, or FAILED, with the order details and the reason. It reflects what was actually recorded (orders, blocks, and failures), not the Trader's own description.
 - **Why the Advisor said BUY, SELL, or HOLD**: the four kinds of evidence (price trend, valuation, news, SEC filings), each marked bullish, bearish, or neutral with one plain-English sentence, then how they add up to the confidence score and why the threshold or the Risk Monitor did what it did.
@@ -204,6 +204,8 @@ The tickers, experience level, confidence threshold, and question are set in `sr
 - `uv run run_watchlist --force` runs even when the market is closed
 
 Each run uses OpenAI credit, and signals that clear the threshold place paper orders.
+
+**Since December 1, 2026 the daily run happens in Google Cloud** (a Kubernetes CronJob; see [k8s/README.md](k8s/README.md)), and the laptop task is disabled so the watchlist never runs twice. The steps below are kept for running it on a laptop instead.
 
 **Running it on a schedule (Windows).** `scripts/run_watchlist.bat` runs the command from the project folder and appends each day's one-line summaries to `logs/scheduler.log`. To run it every weekday at 9:45 a.m. (an hour after the market opens in Central time), register it in Task Scheduler from PowerShell:
 
@@ -242,6 +244,10 @@ docker compose down                 # stop the dashboard
 - **Secrets stay out of the image.** `.env` is excluded from the build and read only when a container starts.
 - **Data lives outside the container.** The database and the SEC filings index are kept in `data/` and the watchlist logs in `logs/`, so they survive rebuilds. A new `data/` folder starts with an empty database; to use your existing history, stop the container and copy `trading.db` into `data/` first.
 - **One image, two jobs.** The dashboard service runs continuously; the watchlist service runs only when called.
+
+### Running in Google Cloud
+
+The same image runs in Google Cloud: the real app on Kubernetes (GKE Autopilot) with the database on a persistent disk and the watchlist as a daily CronJob, and a read-only demo on Cloud Run behind Google sign-in. The demo needs no API keys (`AIMA_READ_ONLY=1` turns off running the agents, Sync, and Run checks). See [k8s/README.md](k8s/README.md) for how it is set up and run.
 
 ### Running the Tests
 
@@ -291,6 +297,7 @@ first_ai_agents/
 │   ├── performance.py         # Scores past signals against market prices
 │   ├── filings.py             # SEC filings search with ChromaDB (index_filings)
 │   ├── signals.py             # Reads the Advisor's EVIDENCE, SENTIMENT, and TRADE SIGNAL lines
+│   ├── ticker_lookup.py       # Finds the stock from a company name or the question
 │   └── main.py                # Entry point with user input prompts
 ├── .streamlit/config.toml     # Dashboard theme (colors and fonts)
 ├── docs/DEVELOPMENT_LOG.md    # History of changes since the submission

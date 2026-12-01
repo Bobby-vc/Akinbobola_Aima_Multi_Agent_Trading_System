@@ -10,7 +10,7 @@ from pathlib import Path
 
 import yaml
 
-from first_ai_agents.broker import record_portfolio_snapshot
+from first_ai_agents.broker import alpaca_symbol, record_portfolio_snapshot
 from first_ai_agents.database import (
     count_trades_today, get_unsettled_trades, log_monitor_event, update_trade_status,
 )
@@ -110,7 +110,7 @@ def _order_violation(api, ticker: str, qty: int, side: str, limits: dict) -> str
         return f"Daily trade limit reached ({trades_today} of {limits['max_trades_per_day']})."
 
     account = api.get_account()
-    position = next((p for p in api.list_positions() if p.symbol == ticker), None)
+    position = next((p for p in api.list_positions() if p.symbol == alpaca_symbol(ticker)), None)
     held_qty = float(position.qty) if position else 0.0
 
     if side == "sell":
@@ -119,7 +119,7 @@ def _order_violation(api, ticker: str, qty: int, side: str, limits: dict) -> str
                     f"and short selling is not allowed.")
         return None
 
-    price = float(api.get_latest_trade(ticker).price)
+    price = float(api.get_latest_trade(alpaca_symbol(ticker)).price)
     order_value = price * qty
 
     max_order_value = float(account.cash) * limits["max_order_pct_of_cash"]

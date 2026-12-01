@@ -11,11 +11,19 @@ from streamlit.testing.v1 import AppTest
 
 import first_ai_agents.crew as crew_module
 import first_ai_agents.database as db
-from first_ai_agents import performance, ui
+from first_ai_agents import performance, ticker_lookup, ui
 
 APP = str(Path(__file__).parents[1] / "src" / "first_ai_agents" / "app.py")
 
 # Prices for the Performance tab, so the tests never call Yahoo Finance
+# Stand-ins for Yahoo's company search and the LLM that reads the question
+FAKE_SEARCH = {
+    "AMD": [{"symbol": "AMD", "name": "Advanced Micro Devices, Inc.", "kind": "Stock"}],
+    "apple": [{"symbol": "AAPL", "name": "Apple Inc.", "kind": "Stock"},
+              {"symbol": "APLE", "name": "Apple Hospitality REIT, Inc.", "kind": "Stock"}],
+}
+FAKE_COMPANIES = {"Should I buy Apple?": "apple"}
+
 SESSIONS = list(pd.bdate_range("2026-11-02", "2026-12-18").date)
 FAKE_CLOSES = pd.DataFrame({
     "UP": [100 * 1.01 ** i for i in range(len(SESSIONS))],
@@ -66,6 +74,8 @@ def app(temp_db, monkeypatch):
     monkeypatch.setattr(crew_module, "FirstAiAgents", type("FakeAgents", (), {"crew": lambda self: FakeCrew()}))
     monkeypatch.setattr(FakeCrew, "error", None)
     monkeypatch.setattr(performance, "load_daily_closes", lambda tickers, start: FAKE_CLOSES)
+    monkeypatch.setattr(ticker_lookup, "search", lambda query, limit=5: FAKE_SEARCH.get(query, []))
+    monkeypatch.setattr(ticker_lookup, "company_in_question", lambda question, llm=None: FAKE_COMPANIES.get(question))
     st.cache_data.clear()
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception
@@ -87,7 +97,7 @@ def test_empty_database_shows_idle_pipeline(app):
 
 def test_live_run_is_saved_selected_and_shown(app):
     at, stages = app
-    at = submit(at, "Should I sell AMD?", "amd")
+    at = submit(at, "Should I sell AMD?", "AMD")  # a ticker in capitals runs straight away
 
     assert not at.exception
     # Redrawn at the start, as the news search starts and ends, then as each task finishes
@@ -128,7 +138,51 @@ def test_empty_form_shows_a_warning(app):
     at, _ = app
     next(b for b in at.button if b.label == "Run agents").click()
     at.run()
-    assert any("Enter both" in w.value for w in at.warning)
+    assert any("Enter an investment question" in w.value for w in at.warning)
+
+
+def test_company_name_is_confirmed_before_the_run(app):
+    at, _ = app
+    at = submit(at, "Should I sell?", "apple")
+    assert not at.exception
+    assert db.get_crew_runs() == []  # nothing runs until the stock is confirmed
+    assert any("Which stock did you mean?" in m.value for m in at.markdown)
+    assert at.radio[0].options == ["AAPL · Apple Inc. (Stock)", "APLE · Apple Hospitality REIT, Inc. (Stock)"]
+
+    at.radio[0].set_value("AAPL")
+    next(b for b in at.button if b.label == "Run agents on AAPL").click()
+    at = at.run()
+    assert not at.exception
+    assert db.get_crew_runs()[0]["ticker"] == "AAPL"
+    assert "pending_run" not in at.session_state
+
+
+def test_blank_stock_box_finds_the_company_in_the_question(app):
+    at, _ = app
+    at = submit(at, "Should I buy Apple?", "")
+    assert any("from your question" in m.value for m in at.markdown)
+    next(b for b in at.button if b.label == "Run agents on AAPL").click()
+    at = at.run()
+    assert db.get_crew_runs()[0]["ticker"] == "AAPL"
+
+
+def test_cancel_clears_the_choice(app):
+    at, _ = app
+    at = submit(at, "Should I sell?", "apple")
+    next(b for b in at.button if b.label == "Cancel").click()
+    at = at.run()
+    assert not at.radio and db.get_crew_runs() == []
+
+
+@pytest.mark.parametrize("question, stock, message", [
+    ("Should I sell?", "zzqqxx", "No US-listed stock or ETF matched"),
+    ("Is now a good time to invest?", "", "doesn't name a company"),
+])
+def test_no_match_explains_what_to_do(app, question, stock, message):
+    at, _ = app
+    at = submit(at, question, stock)
+    assert any(message in w.value for w in at.warning)
+    assert db.get_crew_runs() == []
 
 
 def test_performance_tab_scores_past_signals(temp_db, monkeypatch):
@@ -167,3 +221,21 @@ def test_performance_tab_survives_a_price_outage(temp_db, monkeypatch):
 
     assert not at.exception
     assert any("Yahoo is down" in e.value for e in at.error)
+
+
+def test_read_only_mode_hides_everything_that_uses_api_keys(temp_db, monkeypatch):
+    monkeypatch.setenv("AIMA_READ_ONLY", "1")
+    monkeypatch.setattr(performance, "load_daily_closes", lambda tickers, start: FAKE_CLOSES)
+    db.log_crew_run(question="Is AMD a buy?", ticker="AMD", experience="beginner", threshold=0.7,
+                    analysis="TRADE SIGNAL: HOLD AMD | Qty: 5 | Confidence: 0.6", trade_signal="Held.",
+                    raw_output="", started_at=db.utc_now().isoformat())
+    st.cache_data.clear()
+    at = AppTest.from_file(APP, default_timeout=60).run()
+
+    assert not at.exception
+    labels = [b.label for b in at.button]
+    assert not {"Run agents", "Sync", "Run checks now"} & set(labels)
+    assert not at.text_input  # no question form
+    assert "read-only demo" in at.info[0].value
+    page = " ".join(str(e.proto) for e in at.get("html"))
+    assert "AMD" in page  # recorded runs are still shown

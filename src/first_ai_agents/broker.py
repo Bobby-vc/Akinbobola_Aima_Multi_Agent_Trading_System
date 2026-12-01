@@ -8,6 +8,11 @@ from first_ai_agents.database import log_portfolio_snapshot
 load_dotenv()
 
 
+def alpaca_symbol(ticker: str) -> str:
+    """Yahoo writes class shares with a dash (BRK-B); Alpaca uses a dot (BRK.B)."""
+    return ticker.upper().replace("-", ".")
+
+
 def get_alpaca_api() -> tradeapi.REST:
     """Returns an Alpaca client for the paper trading account configured in .env."""
     return tradeapi.REST(

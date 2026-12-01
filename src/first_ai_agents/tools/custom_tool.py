@@ -1,7 +1,7 @@
 import yfinance as yf
 from crewai.tools import tool
 
-from first_ai_agents.broker import get_alpaca_api, record_portfolio_snapshot
+from first_ai_agents.broker import alpaca_symbol, get_alpaca_api, record_portfolio_snapshot
 from first_ai_agents.database import cache_stock_data, get_cached_stock, log_trade
 from first_ai_agents.monitor import check_order
 
@@ -71,7 +71,7 @@ def execute_paper_trade(ticker: str, qty: int, side: str) -> str:
                 f"Do not retry or resize this order. Report it as BLOCKED with this reason."
             )
         order = api.submit_order(
-            symbol=ticker,
+            symbol=alpaca_symbol(ticker),
             qty=qty,
             side=side,
             type='market',

@@ -1,6 +1,7 @@
 import contextlib
 import json
 import math
+import os
 import threading
 import time
 from datetime import date, timedelta
@@ -11,7 +12,7 @@ import pandas as pd
 import streamlit as st
 from dotenv import load_dotenv
 
-from first_ai_agents import performance, ui
+from first_ai_agents import performance, ticker_lookup, ui
 from first_ai_agents.database import (
     get_cached_stock, get_crew_run, get_crew_runs, get_monitor_events,
     get_monitor_events_between, get_portfolio_snapshots, get_trades, get_trades_between, utc_now,
@@ -20,6 +21,10 @@ from first_ai_agents.monitor import DEFAULT_CONFIDENCE_THRESHOLD, load_limits
 from first_ai_agents.signals import parse_signal
 
 load_dotenv()
+
+# Read-only mode, for the public demo: shows recorded runs, but nothing that calls
+# OpenAI or Alpaca or changes data, so the demo needs no API keys
+READ_ONLY = os.getenv("AIMA_READ_ONLY", "").strip().lower() in ("1", "true", "yes")
 
 # ── Page config ────────────────────────────────────────────────────────────────
 st.set_page_config(
@@ -113,65 +118,123 @@ def run_crew_live(inputs: dict, slot) -> tuple[Exception | None, str]:
 
 
 # ── Top bar — account ──────────────────────────────────────────────────────────
-bar_col, sync_col = st.columns([8, 1], vertical_alignment="center")
-with bar_col:
+if READ_ONLY:
     st.html(ui.topbar_html(get_portfolio_snapshots(limit=2)))
-with sync_col:
-    if st.button("Sync", icon=":material/sync:", help="Load the latest account data from Alpaca",
-                 width="stretch"):
-        try:
-            from first_ai_agents.broker import get_alpaca_api, record_portfolio_snapshot
-            record_portfolio_snapshot(get_alpaca_api())
-            st.rerun()
-        except Exception as e:
-            st.error(f"Could not load the account from Alpaca: {e}")
+else:
+    bar_col, sync_col = st.columns([8, 1], vertical_alignment="center")
+    with bar_col:
+        st.html(ui.topbar_html(get_portfolio_snapshots(limit=2)))
+    with sync_col:
+        if st.button("Sync", icon=":material/sync:", help="Load the latest account data from Alpaca",
+                     width="stretch"):
+            try:
+                from first_ai_agents.broker import get_alpaca_api, record_portfolio_snapshot
+                record_portfolio_snapshot(get_alpaca_api())
+                st.rerun()
+            except Exception as e:
+                st.error(f"Could not load the account from Alpaca: {e}")
 
 # ── Question form ──────────────────────────────────────────────────────────────
-with st.form("ask", border=False):
-    q_col, t_col = st.columns([4, 1])
-    question = q_col.text_input("Investment question", placeholder="Is NVDA a good buy right now?")
-    ticker = t_col.text_input("Ticker", placeholder="NVDA").upper().strip()
-    e_col, c_col, b_col = st.columns([2.6, 2.4, 1.2], vertical_alignment="bottom")
-    experience = e_col.segmented_control(
-        "Experience level", ["beginner", "intermediate", "advanced"],
-        default="beginner", format_func=str.title,
+if READ_ONLY:
+    submitted = False
+    st.info(
+        "This is a read-only demo of AIMA. It shows the runs the agents have already made, and how "
+        "their signals turned out. Running the agents is turned off here.",
+        icon=":material/visibility:",
     )
-    threshold = c_col.slider(
-        "Confidence threshold", min_value=0.0, max_value=1.0, value=DEFAULT_CONFIDENCE_THRESHOLD,
-        step=0.05, format="%.2f",
-        help="The Advisor rates each signal from 0 to 1. Orders below this are blocked by the Risk Monitor.",
-    )
-    submitted = b_col.form_submit_button(
-        "Run agents", icon=":material/play_arrow:", type="primary", width="stretch",
-    )
+else:
+    with st.form("ask", border=False):
+        q_col, t_col = st.columns([4, 1])
+        question = q_col.text_input("Investment question", placeholder="Should I buy Nvidia right now?")
+        stock = t_col.text_input(
+            "Stock (optional)", placeholder="NVDA or Nvidia",
+            help="A ticker like NVDA or a company name like Nvidia. Leave it blank and AIMA finds the "
+                 "company in your question. You confirm the stock before the agents run.",
+        ).strip()
+        e_col, c_col, b_col = st.columns([2.6, 2.4, 1.2], vertical_alignment="bottom")
+        experience = e_col.segmented_control(
+            "Experience level", ["beginner", "intermediate", "advanced"],
+            default="beginner", format_func=str.title,
+        )
+        threshold = c_col.slider(
+            "Confidence threshold", min_value=0.0, max_value=1.0, value=DEFAULT_CONFIDENCE_THRESHOLD,
+            step=0.05, format="%.2f",
+            help="The Advisor rates each signal from 0 to 1. Orders below this are blocked by the Risk Monitor.",
+        )
+        submitted = b_col.form_submit_button(
+            "Run agents", icon=":material/play_arrow:", type="primary", width="stretch",
+        )
+
+
+def run_and_show(inputs: dict, slot) -> None:
+    """Runs the crew live, then selects the new run, or shows why it failed."""
+    started = utc_now().isoformat()
+    error, logs = run_crew_live(inputs, slot)
+    latest = get_crew_runs(limit=1)
+    if error or not latest or latest[0]["run_at"] < started:
+        st.error(f"The run did not finish: {error or 'it was not saved to the database.'}")
+        if logs:
+            with st.expander("Agent logs", icon=":material/terminal:"):
+                st.code(logs, language=None)
+        st.stop()
+    st.session_state.setdefault("run_logs", {})[latest[0]["id"]] = logs
+    st.session_state["selected_run_id"] = latest[0]["id"]
+    st.rerun()
+
+
+# ── Which stock? ───────────────────────────────────────────────────────────────
+# A ticker typed in capitals runs straight away. A company name, or a blank box, is
+# looked up first, and the user confirms the stock before any agent runs.
+to_run = None
+if submitted:
+    st.session_state.pop("pending_run", None)
+    request = {"question": question, "experience_level": experience or "beginner",
+               "confidence_threshold": threshold}
+    if not question:
+        st.warning("Enter an investment question.")
+    else:
+        try:
+            with st.spinner("Finding the stock..."):
+                found = ticker_lookup.find_stock(stock, question)
+        except Exception as e:
+            found = None
+            st.error(f"Could not look up the stock: {e}. Try typing its ticker, for example NVDA.")
+        if found and found["exact"]:
+            to_run = {**request, "ticker": found["matches"][0]["symbol"]}
+        elif found and found["matches"]:
+            st.session_state["pending_run"] = {**request, "found": found}
+        elif found and found["query"]:
+            st.warning(f"No US-listed stock or ETF matched “{found['query']}”. "
+                       "Try the company's full name or its ticker.")
+        elif found:
+            st.warning("Your question doesn't name a company. Ask about one, for example "
+                       "“Should I buy Apple?”, or type a ticker in the Stock box.")
+
+pending = st.session_state.get("pending_run")
+if pending and not to_run:
+    found = pending["found"]
+    confirm_slot = st.empty()
+    with confirm_slot.container(border=True):
+        where = "your question" if found["source"] == "question" else "the Stock box"
+        st.markdown(f"**Which stock did you mean?** Matches for “{found['query']}” from {where}:")
+        symbols = [m["symbol"] for m in found["matches"]]
+        names = {m["symbol"]: f"{m['symbol']} · {m['name']} ({m['kind']})" for m in found["matches"]}
+        choice = st.radio("Stock", symbols, format_func=names.get, label_visibility="collapsed")
+        go_col, cancel_col, _ = st.columns([1.4, 1, 4])
+        if go_col.button(f"Run agents on {choice}", icon=":material/play_arrow:", type="primary",
+                         width="stretch"):
+            st.session_state.pop("pending_run")
+            to_run = {k: v for k, v in pending.items() if k != "found"} | {"ticker": choice}
+        if cancel_col.button("Cancel", width="stretch"):
+            st.session_state.pop("pending_run")
+            st.rerun()
+    if to_run:
+        confirm_slot.empty()  # hide the choice while the agents run
 
 # ── Agent pipeline ─────────────────────────────────────────────────────────────
 pipeline_slot = st.empty()
-
-if submitted:
-    if not question or not ticker:
-        st.warning("Enter both an investment question and a ticker.")
-    else:
-        started = utc_now().isoformat()
-        error, logs = run_crew_live(
-            {
-                "question": question,
-                "ticker": ticker,
-                "experience_level": experience or "beginner",
-                "confidence_threshold": threshold,
-            },
-            pipeline_slot,
-        )
-        latest = get_crew_runs(limit=1)
-        if error or not latest or latest[0]["run_at"] < started:
-            st.error(f"The run did not finish: {error or 'it was not saved to the database.'}")
-            if logs:
-                with st.expander("Agent logs", icon=":material/terminal:"):
-                    st.code(logs, language=None)
-            st.stop()
-        st.session_state.setdefault("run_logs", {})[latest[0]["id"]] = logs
-        st.session_state["selected_run_id"] = latest[0]["id"]
-        st.rerun()
+if to_run:
+    run_and_show(to_run, pipeline_slot)
 
 runs = get_crew_runs(limit=50)
 run_ids = [r["id"] for r in runs]
@@ -424,7 +487,7 @@ with tab_monitor:
     st.html(ui.limits_html(load_limits()))
     l_col, r_col = st.columns([3, 1], vertical_alignment="center")
     l_col.caption("Change the limits in `src/first_ai_agents/config/risk_limits.yaml`.")
-    if r_col.button("Run checks now", icon=":material/policy:", width="stretch"):
+    if not READ_ONLY and r_col.button("Run checks now", icon=":material/policy:", width="stretch"):
         with st.spinner("Checking orders and positions..."):
             try:
                 from first_ai_agents.broker import get_alpaca_api

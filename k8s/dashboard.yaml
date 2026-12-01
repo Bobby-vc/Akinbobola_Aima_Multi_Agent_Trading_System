@@ -1,0 +1,77 @@
+# The dashboard: one copy, because SQLite on a ReadWriteOnce disk allows one writer node.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: aima-dashboard
+  labels:
+    app: aima
+    component: dashboard
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate  # the old pod releases the disk before the new one starts
+  selector:
+    matchLabels:
+      component: dashboard
+  template:
+    metadata:
+      labels:
+        app: aima
+        component: dashboard
+    spec:
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 1000
+        runAsNonRoot: true
+        fsGroup: 1000  # lets the app user write to the disk
+      containers:
+        - name: dashboard
+          image: aima
+          ports:
+            - containerPort: 8501
+          envFrom:
+            - secretRef:
+                name: aima-env  # the keys from .env; see k8s/README.md
+          volumeMounts:
+            - name: data
+              mountPath: /app/data
+              subPath: data
+            - name: data
+              mountPath: /app/logs
+              subPath: logs
+          resources:
+            requests:
+              cpu: 500m
+              memory: 2Gi
+            limits:
+              memory: 2Gi
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+            initialDelaySeconds: 60
+            periodSeconds: 30
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: aima-data
+---
+# Private address inside the cluster. Reach it with:
+#   kubectl port-forward service/aima-dashboard 8501:80
+apiVersion: v1
+kind: Service
+metadata:
+  name: aima-dashboard
+  labels:
+    app: aima
+spec:
+  selector:
+    component: dashboard
+  ports:
+    - port: 80
+      targetPort: 8501

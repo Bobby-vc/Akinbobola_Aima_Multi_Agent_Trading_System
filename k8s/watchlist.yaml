@@ -1,0 +1,67 @@
+# The daily watchlist, every weekday at 9:45 a.m. Central time. The command itself
+# skips market holidays and tickers that already ran today.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: aima-watchlist
+  labels:
+    app: aima
+spec:
+  # Active since December 1, 2026, when the laptop's scheduled task was disabled. The two
+  # must never both run, or every ticker runs twice and orders are placed twice.
+  # Pause with suspend: true (or kubectl patch cronjob aima-watchlist -p '{"spec":{"suspend":true}}').
+  suspend: false
+  schedule: "45 9 * * 1-5"
+  timeZone: America/Chicago
+  concurrencyPolicy: Forbid
+  startingDeadlineSeconds: 3600  # a run delayed by up to an hour still happens
+  successfulJobsHistoryLimit: 5
+  failedJobsHistoryLimit: 5
+  jobTemplate:
+    spec:
+      backoffLimit: 0  # never retry automatically: a retry could place orders twice
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app: aima
+            component: watchlist
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            fsGroup: 1000
+          # The disk can only attach to one node, so run next to the dashboard
+          affinity:
+            podAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                - labelSelector:
+                    matchLabels:
+                      component: dashboard
+                  topologyKey: kubernetes.io/hostname
+          containers:
+            - name: watchlist
+              image: aima
+              command: ["run_watchlist"]
+              envFrom:
+                - secretRef:
+                    name: aima-env
+              volumeMounts:
+                - name: data
+                  mountPath: /app/data
+                  subPath: data
+                - name: data
+                  mountPath: /app/logs
+                  subPath: logs
+              resources:
+                requests:
+                  cpu: 500m
+                  memory: 2Gi
+                limits:
+                  memory: 2Gi
+          volumes:
+            - name: data
+              persistentVolumeClaim:
+                claimName: aima-data
